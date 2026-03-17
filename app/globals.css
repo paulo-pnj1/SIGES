@@ -1,0 +1,441 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+
+:root {
+  --primary:        #1a73e8;
+  --primary-dark:   #1557b0;
+  --primary-light:  #4285f4;
+  --secondary:      #00bcd4;
+  --secondary-dark: #0097a7;
+
+  --confirmado:  #ea4335;
+  --suspeito:    #fbbc05;
+  --pendente:    #4285f4;
+  --descartado:  #34a853;
+
+  --critico:   #b71c1c;
+  --severa:    #e65100;
+  --moderada:  #f9a825;
+  --leve:      #2e7d32;
+
+  --bg-default: #0a0a0a;
+  --bg-paper:   #141414;
+  --bg-card:    #1a1a1a;
+  --bg-hover:   rgba(26, 115, 232, 0.09);
+
+  --text-primary:   rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(255, 255, 255, 0.55);
+  --text-disabled:  rgba(255, 255, 255, 0.28);
+
+  --border:       rgba(255, 255, 255, 0.09);
+  --border-light: rgba(255, 255, 255, 0.05);
+
+  --shadow-sm: 0 1px 6px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 2px 12px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 4px 24px rgba(0, 0, 0, 0.6);
+
+  --appbar-height-mobile: 56px;
+  --appbar-height-desk:   64px;
+  --bottomnav-height:     60px;
+  --sidebar-width:        340px;
+
+  --transition-fast:   all 0.15s ease;
+  --transition-normal: all 0.25s ease;
+  --transition-slow:   all 0.4s ease;
+
+  --radius-sm:   6px;
+  --radius-md:   12px;
+  --radius-lg:   20px;
+  --radius-full: 9999px;
+  
+  /* Safe area - removido do body */
+  --safe-top:    env(safe-area-inset-top,    0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left:   env(safe-area-inset-left,   0px);
+  --safe-right:  env(safe-area-inset-right,  0px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  height: 100%;
+  height: 100dvh;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    Roboto, Oxygen, Ubuntu, sans-serif;
+  background-color: var(--bg-default);
+  color: var(--text-primary);
+  line-height: 1.5;
+  
+  height: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  
+  /* Removido padding do body */
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+#__next,
+#root {
+  height: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  
+  isolation: isolate;
+  position: relative;
+}
+
+/* Safe area aplicada apenas em elementos específicos */
+.safe-area-top {
+  padding-top: var(--safe-top);
+}
+
+.safe-area-bottom {
+  padding-bottom: var(--safe-bottom);
+}
+
+.safe-area-left {
+  padding-left: var(--safe-left);
+}
+
+.safe-area-right {
+  padding-right: var(--safe-right);
+}
+
+/* Scroll content - área que deve rolar */
+.scroll-content {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  
+  /* Garantir que o conteúdo não fique atrás da navegação */
+  padding-bottom: calc(var(--bottomnav-height) + var(--safe-bottom));
+  scroll-padding-bottom: calc(var(--bottomnav-height) + var(--safe-bottom));
+}
+
+/* Quando não tem bottom navigation */
+.scroll-content.no-bottom-nav {
+  padding-bottom: var(--safe-bottom);
+  scroll-padding-bottom: var(--safe-bottom);
+}
+
+/* Bottom navigation com safe area */
+.bottom-navigation {
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  background-color: var(--bg-paper);
+  border-top: 1px solid var(--border);
+  
+  /* Safe area aplicada corretamente */
+  padding-bottom: var(--safe-bottom);
+  height: calc(var(--bottomnav-height) + var(--safe-bottom));
+  min-height: calc(var(--bottomnav-height) + var(--safe-bottom));
+  display: flex;
+  align-items: center;
+  box-sizing: content-box;
+}
+
+/* App bar com safe area */
+.app-bar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  background-color: var(--bg-paper);
+  border-bottom: 1px solid var(--border);
+  
+  padding-top: var(--safe-top);
+  min-height: calc(var(--appbar-height-mobile) + var(--safe-top));
+  display: flex;
+  align-items: center;
+}
+
+/* Overlay para dialogs */
+.MuiBackdrop-root {
+  background-color: rgba(0, 0, 0, 0.72) !important;
+  backdrop-filter: blur(4px);
+}
+
+/* Bottom navigation do MUI */
+.MuiBottomNavigation-root {
+  padding-bottom: var(--safe-bottom) !important;
+  height: calc(56px + var(--safe-bottom)) !important;
+  min-height: calc(56px + var(--safe-bottom)) !important;
+  box-sizing: content-box !important;
+}
+
+/* Drawer do MUI */
+.MuiDrawer-paper {
+  padding-top: var(--safe-top) !important;
+  padding-bottom: var(--safe-bottom) !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: var(--radius-full);
+  transition: var(--transition-fast);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+
+::selection {
+  background-color: rgba(26, 115, 232, 0.35);
+  color: #ffffff;
+}
+
+a {
+  color: var(--primary-light);
+  text-decoration: none;
+  transition: var(--transition-fast);
+}
+
+a:hover {
+  color: var(--secondary);
+  text-decoration: underline;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+input,
+textarea,
+select,
+button {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.gm-bundled-control,
+.gm-control-active,
+.gmnoprint,
+.gm-style-cc,
+.gm-style-mtc {
+  display: none !important;
+}
+
+.gm-style .gm-style-iw-c {
+  border-radius: var(--radius-md) !important;
+  padding: 0 !important;
+  box-shadow: var(--shadow-md) !important;
+  background-color: #ffffff !important;
+}
+
+.gm-style .gm-style-iw-d {
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+
+.gm-style .gm-style-iw-t::after {
+  display: none !important;
+}
+
+.gm-style-iw-chr {
+  display: none !important;
+}
+
+.MuiOutlinedInput-root:focus-within {
+  outline: none;
+}
+
+.MuiList-root,
+.MuiDrawer-paper,
+.MuiMenu-paper {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.fade-in {
+  animation: fadeIn 0.25s ease forwards;
+}
+
+.fade-in-scale {
+  animation: fadeInScale 0.2s ease forwards;
+}
+
+.slide-up {
+  animation: slideUp 0.3s ease forwards;
+}
+
+.pulse {
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.fill-height {
+  height: 100%;
+  min-height: 0;
+}
+
+.flex-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.overflow-hidden {
+  overflow: hidden;
+}
+
+.overflow-auto {
+  overflow: auto;
+}
+
+.text-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-mono {
+  font-family: "Courier New", Courier, monospace;
+}
+
+/* Media query específica para iOS */
+@supports (-webkit-touch-callout: none) {
+  body {
+    /* Fix específico para iOS */
+    height: -webkit-fill-available;
+  }
+  
+  #__next,
+  #root {
+    height: -webkit-fill-available;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body,
+  #__next {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    background: white;
+    color: black;
+    padding: 0;
+    position: static;
+  }
+}
