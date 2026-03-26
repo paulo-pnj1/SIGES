@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>SIGES — Sensor de Colheta</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
+<script>
+  (function(){
+    if(!sessionStorage.getItem('_ssd')){
+      sessionStorage.setItem('_ssd','dev_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2));
+    }
+  })();
+  function getDeviceId(){ return sessionStorage.getItem('_ssd'); }
+
+  window._mapsReady=false; window._mapInstance=null; window._mapMarker=null;
+  window._caseMarkers=[]; window._pendingCases=null;
+
+  window.initMapApi=function(){ window._mapsReady=true; window.dispatchEvent(new CustomEvent('mapsReady')); };
+
+  window.mountMap=function(el){
+    if(!el||!window._mapsReady||window._mapInstance)return;
+    window._mapInstance=new google.maps.Map(el,{
+      center:{lat:-7.2375,lng:15.0581}, zoom:10, mapTypeId:'roadmap',
+      disableDefaultUI:true, gestureHandling:'greedy',
+      styles:[
+        {elementType:'geometry',stylers:[{color:'#1a2332'}]},
+        {elementType:'labels.text.fill',stylers:[{color:'#6b8fa8'}]},
+        {elementType:'labels.text.stroke',stylers:[{color:'#1a2332'}]},
+        {featureType:'water',elementType:'geometry',stylers:[{color:'#0d1b2a'}]},
+        {featureType:'road',elementType:'geometry',stylers:[{color:'#243447'}]},
+        {featureType:'road',elementType:'geometry.stroke',stylers:[{color:'#1a2b3c'}]},
+        {featureType:'landscape',elementType:'geometry',stylers:[{color:'#152030'}]},
+        {featureType:'poi',elementType:'geometry',stylers:[{color:'#1e2f40'}]},
+        {featureType:'administrative',elementType:'geometry.stroke',stylers:[{color:'#2a4060'}]},
+        {featureType:'administrative.locality',elementType:'labels.text.fill',stylers:[{color:'#8ab4c8'}]},
+      ]
+    });
+    if(window._pendingCases){window.paintCases(window._pendingCases);window._pendingCases=null;}
+    window.dispatchEvent(new CustomEvent('mapMounted'));
+  };
+
+  window.destroyMap=function(){
+    if(window._mapMarker){window._mapMarker.setMap(null);window._mapMarker=null;}
+    window._caseMarkers.forEach(function(m){m.setMap(null);});
+    window._caseMarkers=[]; window._mapInstance=null; window._pendingCases=null;
+  };
+
+  // Cores por doença
+  var DOENCA_COR={
+    colera:'#3b82f6',malaria:'#f97316',febre_tifoide:'#a855f7',dengue:'#ef4444',
+    sarampo:'#f59e0b',meningite:'#ec4899',tuberculose:'#78716c',diarreia:'#22c55e',
+    hepatite_a:'#eab308',poliomielite:'#6366f1',febre_amarela:'#fde047',
+    mpox:'#8b5cf6',leishmaniose:'#84cc16',raiva:'#dc2626',outras:'#94a3b8'
+  };
+
+  window.paintCases=function(arr){
+    if(!window._mapInstance){window._pendingCases=arr;return;}
+    window._caseMarkers.forEach(function(m){m.setMap(null);}); window._caseMarkers=[];
+    var stCor={confirmado:'#ef4444',suspeito:'#fbbf24','pendente-analise':'#3b82f6',descartado:'#22c55e'};
+    arr.forEach(function(c){
+      var lat=parseFloat(c.coordenadas&&c.coordenadas.lat);
+      var lng=parseFloat(c.coordenadas&&c.coordenadas.lng);
+      if(!lat||!lng||isNaN(lat)||isNaN(lng))return;
+      var cor=DOENCA_COR[c.doenca]||stCor[c.tipoCaso]||'#94a3b8';
+      window._caseMarkers.push(new google.maps.Marker({
+        position:{lat:lat,lng:lng}, map:window._mapInstance,
+        icon:{path:google.maps.SymbolPath.CIRCLE,scale:7,
+              fillColor:cor,fillOpacity:.9,strokeWeight:2,strokeColor:'#fff'}
+      }));
+    });
+  };
+
+  window.moveAgent=function(lat,lng,acc){
+    if(!window._mapInstance)return;
+    var p={lat:lat,lng:lng};
+    window._mapInstance.panTo(p);
+    if(window._mapMarker){ window._mapMarker.setPosition(p); }
+    else {
+      window._mapMarker=new google.maps.Marker({
+        position:p,map:window._mapInstance,zIndex:999,
+        icon:{path:google.maps.SymbolPath.CIRCLE,scale:14,
+              fillColor:'#22c55e',fillOpacity:1,strokeWeight:3,strokeColor:'#fff'}
+      });
+    }
+  };
+  window.resizeMap=function(){ if(window._mapInstance)google.maps.event.trigger(window._mapInstance,'resize'); };
+</script>
+<script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDEyAiggQthZ3AibDKDY9UNBoypYYamKBo&libraries=places,geocoding&callback=initMapApi"></script>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600;700&display=swap');
+*,*::before,*::after{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+
+/* Variáveis do tema escuro (padrão) */
+:root[data-theme="dark"] {
+  --bg:#06100a;
+  --bg-secondary:#0a1510;
+  --panel:rgba(8,18,12,.96);
+  --card:rgba(10,22,15,.92);
+  --g1:rgba(0,200,80,.18);
+  --g2:rgba(0,200,80,.08);
+  --green:#00c853;
+  --lgreen:#6dffa0;
+  --dgreen:#00a040;
+  --red:#ef4444;
+  --yellow:#fbbf24;
+  --blue:#3b82f6;
+  --cyan:#22d3ee;
+  --purple:#a855f7;
+  --t1:#e2f0e8;
+  --t2:#6b9a7a;
+  --t3:#2d4a35;
+  --border-light:rgba(0,200,80,.13);
+  --border-medium:rgba(0,200,80,.2);
+  --border-strong:rgba(0,200,80,.3);
+  --shadow-color:rgba(0,200,80,.1);
+  --nh:62px;
+  --hh:60px;
+  --accent:#00c853;
+  --safe-bottom:env(safe-area-inset-bottom, 0px);
+  --map-bg:#0d1b22;
+  --toast-bg:rgba(0,200,80,.09);
+  --input-bg:rgba(0,10,4,.85);
+  --input-border:rgba(0,200,80,.2);
+}
+
+/* Variáveis do tema claro (branco) */
+:root[data-theme="light"] {
+  --bg:#f5f5f5;
+  --bg-secondary:#ffffff;
+  --panel:rgba(255,255,255,.98);
+  --card:rgba(255,255,255,.95);
+  --g1:rgba(0,200,80,.08);
+  --g2:rgba(0,200,80,.03);
+  --green:#00a86b;
+  --lgreen:#4caf50;
+  --dgreen:#2e7d32;
+  --red:#d32f2f;
+  --yellow:#ed6c02;
+  --blue:#1976d2;
+  --cyan:#0288d1;
+  --purple:#7b1fa2;
+  --t1:#1e1e1e;
+  --t2:#4a4a4a;
+  --t3:#6b6b6b;
+  --border-light:rgba(0,0,0,.08);
+  --border-medium:rgba(0,0,0,.12);
+  --border-strong:rgba(0,0,0,.2);
+  --shadow-color:rgba(0,0,0,.05);
+  --nh:62px;
+  --hh:60px;
+  --accent:#00a86b;
+  --safe-bottom:env(safe-area-inset-bottom, 0px);
+  --map-bg:#e5e5e5;
+  --toast-bg:rgba(0,168,107,.09);
+  --input-bg:rgba(255,255,255,.9);
+  --input-border:rgba(0,0,0,.15);
+}
+
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:'DM Sans',sans-serif;color:var(--t1);transition:background-color 0.3s ease, color 0.2s ease}
+#root{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;position:relative}
+
+/* ── Grão de fundo (apenas no tema escuro) ── */
+:root[data-theme="dark"] body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.04'/%3E%3C/svg%3E");
+  opacity:.4}
+:root[data-theme="light"] body::before{display:none}
+
+/* ── MODAL / ONBOARDING ── */
+.modal-bg{position:fixed;inset:0;z-index:300;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;animation:fadein .3s ease}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.modal{width:100%;max-width:360px;background:var(--panel);
+  border:1px solid var(--border-strong);border-radius:22px;padding:30px 22px 26px;
+  box-shadow:0 0 60px var(--shadow-color),0 0 0 1px var(--border-light) inset;
+  display:flex;flex-direction:column;align-items:center;gap:16px;animation:slideUp .35s ease}
+@keyframes slideUp{from{transform:translateY(28px);opacity:0}to{transform:translateY(0);opacity:1}}
+
+.modal-logo{display:flex;flex-direction:column;align-items:center;gap:8px}
+.modal-hex{width:68px;height:68px;position:relative;display:flex;align-items:center;justify-content:center}
+.modal-hex svg.hex-bg{position:absolute;inset:0;width:100%;height:100%}
+.modal-hex-ring{position:absolute;inset:-8px;border-radius:50%;border:1px solid var(--border-medium);animation:spin-slow 8s linear infinite}
+@keyframes spin-slow{to{transform:rotate(360deg)}}
+.modal-title{font-family:'Space Mono',monospace;font-size:18px;font-weight:700;color:var(--green);
+  text-shadow:0 0 20px var(--shadow-color);letter-spacing:.04em;text-align:center;line-height:1.1}
+.modal-subtitle{font-size:9px;font-weight:600;letter-spacing:.18em;color:var(--t2);text-align:center;text-transform:uppercase}
+.modal-div{width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--border-medium),transparent)}
+
+.modal-field{width:100%;display:flex;flex-direction:column;gap:5px}
+.modal-lbl{font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--t2);text-transform:uppercase}
+.modal-input-wrap{position:relative;width:100%}
+.modal-input{width:100%;padding:13px 42px 13px 13px;background:var(--input-bg);
+  border:1.5px solid var(--input-border);border-radius:11px;color:var(--t1);
+  font-family:'DM Sans',sans-serif;font-size:15px;font-weight:500;outline:none;
+  -webkit-appearance:none;transition:.2s}
+.modal-input:focus{border-color:var(--green);box-shadow:0 0 0 3px var(--shadow-color)}
+.modal-input::placeholder{color:var(--t3);font-size:13px}
+.modal-input-ico{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--t3)}
+.modal-btn{width:100%;padding:14px;background:linear-gradient(135deg,var(--g1),var(--g2));
+  border:1.5px solid var(--green);border-radius:12px;color:var(--green);
+  font-family:'Space Mono',monospace;font-size:11px;font-weight:700;letter-spacing:.1em;
+  cursor:pointer;-webkit-appearance:none;transition:.15s;display:flex;align-items:center;justify-content:center;gap:8px}
+.modal-btn:active{transform:scale(.98)}
+.modal-btn:hover{border-color:var(--green);box-shadow:0 0 20px var(--shadow-color)}
+.modal-err{font-size:10px;color:var(--red);text-align:center;background:rgba(239,68,68,.07);
+  border:1px solid rgba(239,68,68,.2);border-radius:8px;padding:8px 12px;width:100%;
+  display:flex;align-items:center;gap:6px;justify-content:center}
+.modal-agent-card{width:100%;background:var(--g1);border:1px solid var(--border-medium);
+  border-radius:12px;padding:13px 14px;display:flex;flex-direction:column;gap:7px}
+.modal-agent-row{display:flex;justify-content:space-between;align-items:center}
+.modal-agent-lbl{font-size:9px;color:var(--t2);letter-spacing:.06em}
+.modal-agent-val{font-size:12px;font-weight:700;color:var(--t1)}
+.modal-agent-hdr{font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--green);margin-bottom:2px}
+.modal-footer{font-size:8px;color:var(--t3);text-align:center;letter-spacing:.05em}
+
+/* ── CONFLICT ── */
+.conflict-bg{position:fixed;inset:0;z-index:400;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px;animation:fadein .3s ease}
+.conflict-card{width:100%;max-width:320px;background:var(--panel);
+  border:1px solid rgba(239,68,68,.35);border-radius:20px;padding:34px 22px 26px;
+  box-shadow:0 0 50px rgba(239,68,68,.1);display:flex;flex-direction:column;align-items:center;gap:14px;animation:slideUp .35s ease}
+.conflict-ico{width:72px;height:72px;border-radius:50%;background:rgba(239,68,68,.08);
+  border:2px solid rgba(239,68,68,.4);display:flex;align-items:center;justify-content:center;
+  box-shadow:0 0 30px rgba(239,68,68,.18)}
+.conflict-title{font-family:'Space Mono',monospace;font-size:13px;font-weight:700;
+  color:var(--red);text-shadow:0 0 12px rgba(239,68,68,.7);text-align:center;letter-spacing:.06em}
+.conflict-msg{font-size:11px;color:var(--t2);text-align:center;line-height:1.7;max-width:260px}
+.conflict-msg strong{color:var(--yellow)}
+.conflict-btn{width:100%;padding:13px;background:linear-gradient(135deg,rgba(239,68,68,.12),rgba(185,28,28,.2));
+  border:1.5px solid rgba(239,68,68,.55);border-radius:11px;color:var(--red);
+  font-family:'Space Mono',monospace;font-size:10px;font-weight:700;letter-spacing:.09em;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:.15s}
+.conflict-btn:hover{border-color:rgba(239,68,68,.8)}
+
+/* ── HEADER ── */
+.hdr{flex-shrink:0;height:var(--hh);background:var(--panel);
+  border-bottom:1px solid var(--border-light);display:flex;align-items:center;
+  justify-content:space-between;padding:0 13px;z-index:100;position:relative;overflow:hidden}
+.hdr::after{content:'';position:absolute;bottom:0;left:0;right:0;height:1px;
+  background:linear-gradient(90deg,transparent,var(--green),transparent);animation:scanh 5s infinite}
+@keyframes scanh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.hdr::before{content:'';position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse 60% 100% at 50% 0%,var(--g1),transparent)}
+
+.hdr-brand{display:flex;align-items:center;gap:9px}
+.hdr-ico{width:32px;height:32px;border-radius:8px;background:var(--g1);
+  border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  box-shadow:0 0 12px var(--shadow-color)}
+.hdr-t{font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:var(--green);
+  text-shadow:0 0 14px var(--shadow-color);line-height:1}
+.hdr-s{font-size:8px;color:var(--t2);letter-spacing:.08em;margin-top:2px;font-weight:500}
+.hdr-right{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.agent-badge{display:flex;align-items:center;gap:5px;background:var(--g1);
+  border:1px solid var(--border-medium);border-radius:20px;padding:3px 8px}
+.agent-badge-name{font-size:9px;font-weight:700;color:var(--green);max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* BOTÃO DE TEMA */
+.theme-toggle{display:flex;align-items:center;gap:5px;background:var(--g1);
+  border:1px solid var(--border-medium);border-radius:20px;padding:3px 8px;cursor:pointer;
+  font-family:'Space Mono',monospace;font-size:7.5px;font-weight:700;letter-spacing:.07em;
+  color:var(--t1);-webkit-appearance:none;transition:.15s;margin-right:5px}
+.theme-toggle:hover{background:var(--g2)}
+
+.btn-sair{display:flex;align-items:center;gap:5px;background:rgba(239,68,68,.06);
+  border:1px solid rgba(239,68,68,.25);border-radius:20px;padding:3px 8px;cursor:pointer;
+  font-family:'Space Mono',monospace;font-size:7.5px;font-weight:700;letter-spacing:.07em;
+  color:var(--red);-webkit-appearance:none;transition:.15s}
+.btn-sair:hover{background:rgba(239,68,68,.12)}
+.spill{display:flex;align-items:center;gap:5px;background:var(--panel);
+  border:1px solid var(--border-light);border-radius:20px;padding:3px 8px}
+.sp-txt{font-size:8px;font-weight:600;letter-spacing:.05em}
+.sp-g{color:var(--green)}.sp-r{color:var(--red)}.sp-x{color:var(--t2)}
+.dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.dot-g{background:var(--green);box-shadow:0 0 6px var(--green);animation:blink 2s infinite}
+.dot-x{background:var(--t3)}.dot-r{background:var(--red);animation:blink 1s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.2}}
+
+.content-wrap{flex:1;overflow:hidden;display:flex;flex-direction:column;min-height:0;position:relative;z-index:1;margin-bottom:var(--nh);}
+
+/* MAPA */
+.map-section{flex-shrink:0}
+#map-el{width:100%;height:210px;background:var(--map-bg)}
+.map-loading-cover{width:100%;height:210px;background:linear-gradient(135deg,var(--bg),var(--bg-secondary));
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px}
+.map-bar{display:flex;align-items:center;gap:7px;padding:5px 12px;
+  background:var(--panel);border-top:1px solid var(--border-light);
+  border-bottom:1px solid var(--border-light);flex-shrink:0;min-height:26px}
+.map-bar-loc{font-size:9px;color:var(--t2);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.map-bar-coord{font-family:'Space Mono',monospace;font-size:8px;color:var(--cyan);
+  background:var(--g1);border:1px solid var(--border-light);border-radius:4px;padding:2px 6px;white-space:nowrap}
+
+.scroll{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;min-height:0;padding-bottom:0}
+.scroll::-webkit-scrollbar{display:none}
+.pg{padding:11px 11px 24px;display:flex;flex-direction:column;gap:10px}
+
+/* NAV */
+.bnav{position:fixed;bottom:0;left:0;right:0;height:calc(var(--nh) + var(--safe-bottom));
+  background:var(--panel);border-top:1px solid var(--border-light);display:flex;align-items:flex-start;padding-top:6px;
+  padding-bottom:var(--safe-bottom);z-index:100;backdrop-filter:blur(8px);}
+.nb{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;background:none;border:none;padding:5px 2px}
+.nb svg{width:20px;height:20px;transition:.2s;color:var(--t3)}
+.nb .nl{font-size:7.5px;font-weight:700;letter-spacing:.06em;color:var(--t3);transition:.2s;font-family:'Space Mono',monospace}
+.nb.on svg{color:var(--green);filter:drop-shadow(0 0 5px var(--green))}
+.nb.on .nl{color:var(--green)}
+
+/* CARDS */
+.card{background:var(--panel);border:1px solid var(--border-light);border-radius:15px;overflow:hidden;
+  box-shadow:0 4px 24px rgba(0,0,0,.1),0 1px 0 var(--border-light) inset}
+.ch{display:flex;align-items:center;gap:8px;padding:12px 14px 9px;border-bottom:1px solid var(--border-light)}
+.ct{font-family:'Space Mono',monospace;font-size:9.5px;font-weight:700;color:var(--t1);letter-spacing:.09em;flex:1}
+.cb{padding:12px 14px}
+
+/* BOTÕES GPS */
+.trow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
+.btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  padding:10px 5px;border-radius:10px;border:1.5px solid var(--border-light);background:var(--card);
+  cursor:pointer;font-family:'DM Sans',sans-serif;font-size:9px;font-weight:700;letter-spacing:.06em;
+  color:var(--t1);transition:.15s;-webkit-appearance:none}
+.btn svg{width:16px;height:16px}
+.btn:active:not(:disabled){transform:scale(.95)}
+.btn.grn{border-color:var(--green);background:var(--g1);color:var(--green)}
+.btn.red{border-color:var(--red);background:rgba(239,68,68,.07);color:var(--red)}
+.btn:disabled{opacity:.3;cursor:not-allowed}
+
+/* FORM */
+.fl{display:block;font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--t2);margin-bottom:5px;text-transform:uppercase}
+.fs{width:100%;padding:11px 12px;background:var(--input-bg);border:1.5px solid var(--input-border);
+  border-radius:9px;color:var(--t1);font-family:'DM Sans',sans-serif;font-size:14px;font-weight:500;
+  -webkit-appearance:none;transition:.2s;outline:none;margin-bottom:10px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%236b9a7a' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 11px center;padding-right:30px}
+.fs:focus{border-color:var(--green);box-shadow:0 0 0 2px var(--shadow-color)}
+.fs.err-field{border-color:var(--red)}
+
+/* SELECTOR DOENÇA */
+.doenca-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.doenca-btn{display:flex;align-items:center;gap:7px;padding:9px 10px;border-radius:9px;
+  border:1.5px solid var(--border-light);background:var(--input-bg);cursor:pointer;
+  -webkit-appearance:none;transition:.2s;text-align:left}
+.doenca-btn:active{transform:scale(.97)}
+.doenca-ico{font-size:16px;flex-shrink:0;line-height:1}
+.doenca-nm{font-size:10px;font-weight:600;color:var(--t2);letter-spacing:.02em;line-height:1.2}
+.doenca-btn.sel{border-width:2px;background:var(--g1)}
+.doenca-btn.sel .doenca-nm{color:var(--t1)}
+.doenca-search{width:100%;padding:9px 11px;background:var(--input-bg);
+  border:1.5px solid var(--input-border);border-radius:9px;color:var(--t1);
+  font-family:'DM Sans',sans-serif;font-size:13px;outline:none;margin-bottom:8px;
+  -webkit-appearance:none}
+.doenca-search:focus{border-color:var(--green)}
+.doenca-search::placeholder{color:var(--t3);font-size:12px}
+
+/* OUTRA DOENÇA */
+.outra-doenca-container{margin-top:10px;padding:10px;background:var(--g1);
+  border:1.5px solid var(--purple);border-radius:10px;animation:fadeIn .3s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
+.outra-doenca-input{width:100%;padding:12px;background:var(--input-bg);
+  border:1.5px solid var(--purple);border-radius:9px;color:var(--t1);
+  font-family:'DM Sans',sans-serif;font-size:14px;margin-bottom:8px}
+.outra-doenca-input:focus{outline:none;border-color:var(--purple);box-shadow:0 0 0 2px rgba(139,92,246,.15)}
+.outra-doenca-label{font-size:9px;color:var(--purple);font-weight:700;letter-spacing:.1em;margin-bottom:4px;text-transform:uppercase}
+.outra-doenca-hint{font-size:8px;color:var(--t3);margin-top:5px}
+
+/* BAIRRO INFO */
+.bairro-info{display:flex;align-items:center;gap:8px;background:var(--g1);
+  border:1.5px solid var(--border-medium);border-radius:9px;padding:10px 13px;margin-bottom:10px}
+.bairro-info-txt{font-size:13px;font-weight:700;color:var(--cyan);flex:1}
+
+/* BIOMÉTRICO */
+.biow{display:flex;flex-direction:column;align-items:center;gap:11px;padding:4px 0}
+.bior{position:relative;width:104px;height:104px;border-radius:50%;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;transition:.2s}
+.bior-bd{position:absolute;inset:0;border-radius:50%;border:2.5px solid var(--border-medium);transition:.3s}
+.bior-bg{position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle,var(--g1),transparent 70%);animation:biopulse 3s infinite}
+@keyframes biopulse{0%,100%{transform:scale(1);opacity:.5}50%{transform:scale(1.07);opacity:1}}
+.bior.sc .bior-bd{border-color:var(--green);box-shadow:0 0 26px var(--shadow-color)}
+.bior.err-shake{animation:shake .4s ease}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+.bior.err-shake .bior-bd{border-color:var(--red);box-shadow:0 0 18px rgba(239,68,68,.3)}
+.biofill{position:absolute;bottom:0;left:0;right:0;background:var(--g1);
+  border-radius:0 0 52px 52px;transition:height .2s}
+.bior svg{position:relative;z-index:2;width:40px;height:40px}
+.bios{font-family:'Space Mono',monospace;font-size:9px;letter-spacing:.1em;color:var(--green);
+  text-shadow:0 0 7px var(--shadow-color);text-align:center}
+.bios.err-txt{color:var(--red);text-shadow:0 0 7px rgba(239,68,68,.6)}
+.pbar{width:82%;height:3px;background:var(--g1);border-radius:3px;overflow:hidden}
+.pfill{height:100%;background:linear-gradient(90deg,var(--green),var(--lgreen));
+  border-radius:3px;box-shadow:0 0 7px var(--shadow-color);transition:width .2s}
+.bhint{font-size:9px;color:var(--t3);text-align:center;line-height:1.6;white-space:pre-line}
+
+/* STATS */
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.sc2{background:var(--card);border:1px solid var(--border-light);border-radius:10px;padding:11px 12px}
+.slb{font-size:8px;font-weight:600;letter-spacing:.1em;color:var(--t3);margin-bottom:3px;text-transform:uppercase}
+.sv{font-family:'Space Mono',monospace;font-size:22px;font-weight:700;line-height:1}
+.vg{color:var(--green);text-shadow:0 0 10px var(--shadow-color)}
+.vr{color:var(--red);text-shadow:0 0 10px rgba(239,68,68,.5)}
+.vy{color:var(--yellow);text-shadow:0 0 10px rgba(251,191,36,.5)}
+.vb{color:var(--blue);text-shadow:0 0 10px rgba(59,130,246,.5)}
+.vp{color:var(--purple);text-shadow:0 0 10px rgba(168,85,247,.5)}
+
+/* DOENÇA BADGE nas stats */
+.doenca-stat-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border-light)}
+.doenca-stat-row:last-child{border-bottom:none}
+.doenca-stat-ico{font-size:14px;flex-shrink:0}
+.doenca-stat-nm{flex:1;font-size:11px;font-weight:600;color:var(--t1)}
+.doenca-stat-n{font-family:'Space Mono',monospace;font-size:14px;font-weight:700}
+.doenca-bar-wrap{width:100%;height:3px;background:var(--g1);border-radius:3px;overflow:hidden;margin-top:3px}
+.doenca-bar-fill{height:100%;border-radius:3px}
+
+/* CASOS */
+.ci{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--border-light)}
+.ci:last-child{border-bottom:none}
+.cdot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.cinfo{flex:1;min-width:0}
+.cag{font-size:12px;font-weight:600;color:var(--t1)}
+.cmt{font-size:9px;color:var(--t2);margin-top:1px}
+.cbdg{font-size:8px;font-weight:700;letter-spacing:.06em;padding:2px 6px;border-radius:5px}
+.bc{background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25)}
+.bs{background:rgba(251,191,36,.09);color:var(--yellow);border:1px solid rgba(251,191,36,.22)}
+.bp{background:rgba(59,130,246,.09);color:var(--blue);border:1px solid rgba(59,130,246,.22)}
+.bd{background:rgba(0,200,80,.09);color:var(--green);border:1px solid rgba(0,200,80,.22)}
+
+/* DOENÇA TAG nos casos */
+.doenca-tag{font-size:8px;font-weight:700;padding:1px 5px;border-radius:4px;display:inline-flex;align-items:center;gap:3px}
+
+.agent-info{display:flex;align-items:center;gap:8px;background:var(--g1);
+  border:1px solid var(--border-light);border-radius:10px;padding:9px 12px;margin-bottom:11px}
+.agent-info-name{font-size:13px;font-weight:700;color:var(--green);flex:1}
+.agent-info-lbl{font-size:8.5px;color:var(--t2);letter-spacing:.05em}
+.agent-change{font-size:8.5px;color:var(--t3);text-decoration:underline;cursor:pointer;background:none;border:none;padding:0;font-family:'DM Sans',sans-serif}
+
+.toast{position:fixed;top:calc(var(--hh)+7px);left:11px;right:11px;z-index:250;
+  padding:10px 13px;border-radius:10px;font-size:11px;font-weight:600;letter-spacing:.04em;
+  display:flex;align-items:center;gap:7px;animation:tin .25s ease}
+@keyframes tin{from{transform:translateY(-8px);opacity:0}to{transform:translateY(0);opacity:1}}
+.tsucc{background:var(--toast-bg);border:1px solid var(--green);color:var(--green)}
+.terr{background:rgba(239,68,68,.09);border:1px solid rgba(239,68,68,.4);color:var(--red)}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.warn-box{background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.25);
+  border-radius:9px;padding:9px 12px;font-size:10px;color:var(--yellow);text-align:center;line-height:1.5;margin-bottom:11px}
+.divider{height:1px;background:var(--border-light);margin:3px 0 13px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+var useState    = React.useState;
+var useEffect   = React.useEffect;
+var useRef      = React.useRef;
+var useCallback = React.useCallback;
+var useMemo     = React.useMemo;
+var ce          = React.createElement;
+
+try {
+  firebase.initializeApp({
+    apiKey:"AIzaSyBtnU84zOmm9mjwJNf7Sa7g4exGjUI_kj0",
+    authDomain:"vigicolera.firebaseapp.com",
+    databaseURL:"https://vigicolera-default-rtdb.firebaseio.com",
+    projectId:"vigicolera",
+    storageBucket:"vigicolera.firebasestorage.app",
+    messagingSenderId:"443742285213",
+    appId:"1:443742285213:web:ce5c8ef141c46ed2ccd374"
+  });
+} catch(e){}
+var db = firebase.database();
+
+// ═══════════════════════════════════════════════════════════════
+// CATÁLOGO DE DOENÇAS — 15 doenças epidemiológicas + OUTRAS
+// ═══════════════════════════════════════════════════════════════
+var DOENCAS = [
+  {key:'colera',       label:'Cólera',           icone:'💧', cor:'#3b82f6', db:'casos-colera',        cat:'bacteriana'},
+  {key:'malaria',      label:'Malária',           icone:'🦟', cor:'#f97316', db:'casos-malaria',       cat:'parasitária'},
+  {key:'febre_tifoide',label:'Febre Tifóide',     icone:'🌡️', cor:'#a855f7', db:'casos-febre-tifoide', cat:'bacteriana'},
+  {key:'dengue',       label:'Dengue',            icone:'🦠', cor:'#ef4444', db:'casos-dengue',        cat:'viral'},
+  {key:'sarampo',      label:'Sarampo',           icone:'🔴', cor:'#f59e0b', db:'casos-sarampo',       cat:'viral'},
+  {key:'meningite',    label:'Meningite',         icone:'🧠', cor:'#ec4899', db:'casos-meningite',     cat:'bacteriana'},
+  {key:'tuberculose',  label:'Tuberculose',       icone:'🫁', cor:'#78716c', db:'casos-tuberculose',   cat:'bacteriana'},
+  {key:'diarreia',     label:'Diarreia Aguda',    icone:'💊', cor:'#22c55e', db:'casos-diarreia',      cat:'multifactorial'},
+  {key:'hepatite_a',   label:'Hepatite A',        icone:'🔶', cor:'#eab308', db:'casos-hepatite-a',    cat:'viral'},
+  {key:'poliomielite', label:'Poliomielite',      icone:'⚕️', cor:'#6366f1', db:'casos-poliomielite',  cat:'viral'},
+  {key:'febre_amarela',label:'Febre Amarela',     icone:'🟡', cor:'#fde047', db:'casos-febre-amarela', cat:'viral'},
+  {key:'mpox',         label:'Mpox',              icone:'🔵', cor:'#8b5cf6', db:'casos-mpox',          cat:'viral'},
+  {key:'leishmaniose', label:'Leishmaniose',      icone:'🐛', cor:'#84cc16', db:'casos-leishmaniose',  cat:'parasitária'},
+  {key:'raiva',        label:'Raiva',             icone:'🐾', cor:'#dc2626', db:'casos-raiva',         cat:'viral'},
+  {key:'outras',       label:'Outras Doenças',    icone:'🔍', cor:'#94a3b8', db:'casos-outros',        cat:'outras', custom:true},
+];
+var DOENCA_MAP = {};
+DOENCAS.forEach(function(d){ DOENCA_MAP[d.key]=d; });
+
+// ═══════════════════════════════════════════════════════════════
+// SESSÃO
+// ═══════════════════════════════════════════════════════════════
+var LS_SESSION = 'siges_sensor_v1_session';
+var LS_THEME = 'siges_theme'; // Para guardar preferência de tema
+
+function saveSession(data){ try{ localStorage.setItem(LS_SESSION,JSON.stringify(data)); }catch(e){} }
+function loadSession(){ try{ var r=localStorage.getItem(LS_SESSION); return r?JSON.parse(r):null; }catch(e){ return null; } }
+function clearSession(){ try{ localStorage.removeItem(LS_SESSION); }catch(e){} }
+function genToken(){ return Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,9); }
+
+// ═══════════════════════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════════════════════
+function dotColor(t){ return {confirmado:'#ef4444',suspeito:'#fbbf24','pendente-analise':'#3b82f6',descartado:'#22c55e'}[t]||'#94a3b8'; }
+function badgeClass(t){ return {confirmado:'bc',suspeito:'bs','pendente-analise':'bp',descartado:'bd'}[t]||'bs'; }
+function badgeLabel(t){ return {confirmado:'CONF.',suspeito:'SUSP.','pendente-analise':'PEND.',descartado:'DESC.'}[t]||t; }
+
+// ═══════════════════════════════════════════════════════════════
+// CONFLICT SCREEN
+// ═══════════════════════════════════════════════════════════════
+function ConflictScreen(props){
+  return ce('div',{className:'conflict-bg'},
+    ce('div',{className:'conflict-card'},
+      ce('div',{className:'conflict-ico'},
+        ce('svg',{width:36,height:36,viewBox:'0 0 24 24',fill:'none',stroke:'#ef4444',strokeWidth:'1.8',style:{filter:'drop-shadow(0 0 10px rgba(239,68,68,.8))'}},
+          ce('rect',{x:'3',y:'11',width:'18',height:'11',rx:'2'}),ce('path',{d:'M7 11V7a5 5 0 0 1 10 0v4'}))
+      ),
+      ce('div',{className:'conflict-title'},'SESSÃO ENCERRADA'),
+      ce('div',{className:'conflict-msg'},
+        'A sua conta foi acedida ',ce('strong',null,'noutro dispositivo'),
+        '. A sua sessão foi encerrada automaticamente.'),
+      ce('button',{className:'conflict-btn',onClick:props.onRelogin},
+        ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+          ce('path',{d:'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4'}),ce('polyline',{points:'10 17 15 12 10 7'}),ce('line',{x1:'15',y1:'12',x2:'3',y2:'12'})),
+        'FAZER LOGIN NOVAMENTE')
+    )
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ONBOARDING
+// ═══════════════════════════════════════════════════════════════
+function Onboarding(props){
+  var s1=useState('');    var name=s1[0];      var setName=s1[1];
+  var s2=useState('');    var err=s2[0];       var setErr=s2[1];
+  var s3=useState(false); var loading=s3[0];   var setLoading=s3[1];
+  var s4=useState('idle');var status=s4[0];    var setStatus=s4[1];
+  var s5=useState(null);  var agentData=s5[0]; var setAgentData=s5[1];
+  var nameRef=useRef(null);
+
+  useEffect(function(){ setTimeout(function(){ nameRef.current&&nameRef.current.focus(); },400); },[]);
+
+  function handleLogin(){
+    var v=name.trim();
+    if(!v){ setErr('Insira o nome ou ID do agente'); return; }
+    if(v.length<2){ setErr('Mínimo 2 caracteres'); return; }
+    setErr(''); setLoading(true); setStatus('idle');
+    db.ref('agentes-campo').once('value',function(snap){
+      setLoading(false);
+      var data=snap.val();
+      if(!data){ setStatus('denied'); setErr('Agente não encontrado.'); return; }
+      var found=null; var foundKey=null;
+      Object.entries(data).forEach(function(entry){
+        var key=entry[0]; var ag=entry[1];
+        if((ag.nome&&ag.nome.trim().toLowerCase()===v.toLowerCase())||(ag.id&&ag.id.trim().toLowerCase()===v.toLowerCase())){
+          found=ag; foundKey=key;
+        }
+      });
+      if(!found){ setStatus('denied'); setErr('Agente "'+v+'" não está registado no sistema.'); return; }
+      if(found.ativo===false){ setStatus('inactive'); setErr('Conta desactivada. Contacte o supervisor.'); return; }
+      setStatus('ok');
+      setAgentData(Object.assign({},found,{_key:foundKey}));
+    },function(){
+      setLoading(false); setStatus('denied');
+      setErr('Erro de ligação. Verifique a internet.');
+    });
+  }
+
+  function handleIniciar(){
+    if(!agentData) return;
+    setLoading(true); setErr('');
+    var deviceId=getDeviceId(); var token=genToken();
+    var agRef=db.ref('agentes-campo/'+agentData._key);
+    agRef.once('value',function(snap){
+      var d=snap.val()||{};
+      if(d._sessionToken&&d._sessionDevice&&d._sessionDevice!==deviceId){
+        setLoading(false); setStatus('denied');
+        setErr('⚠ Conta já activa noutro dispositivo.'); return;
+      }
+      agRef.update({_sessionToken:token,_sessionDevice:deviceId,_lastLogin:new Date().toISOString()})
+      .then(function(){
+        var sd={name:agentData.nome,bairro:agentData.bairro||'',provincia:agentData.provincia||'',
+                agentKey:agentData._key,sessionToken:token,deviceId:deviceId};
+        saveSession(sd); setLoading(false); props.onConfirm(sd);
+      }).catch(function(){ setLoading(false); setErr('Erro ao iniciar sessão.'); });
+    },function(){ setLoading(false); setErr('Erro de ligação.'); });
+  }
+
+  var ib=status==='ok'? 'var(--green)' : (status==='denied'||status==='inactive'? 'var(--red)' : 'var(--border-medium)');
+  var ish=status==='ok'?'0 0 0 3px var(--shadow-color)':status==='denied'||status==='inactive'?'0 0 0 3px rgba(239,68,68,.08)':'none';
+
+  return ce('div',{className:'modal-bg'},
+    ce('div',{className:'modal'},
+      // Logo
+      ce('div',{className:'modal-logo'},
+        ce('div',{className:'modal-hex'},
+          ce('svg',{className:'hex-bg',viewBox:'0 0 68 68',fill:'none',xmlns:'http://www.w3.org/2000/svg'},
+            ce('polygon',{points:'34,2 62,18 62,50 34,66 6,50 6,18',fill:'var(--g1)',stroke:'var(--green)',strokeWidth:'1.5'})),
+          ce('div',{className:'modal-hex-ring'}),
+          ce('svg',{width:30,height:30,viewBox:'0 0 24 24',fill:'none',style:{position:'relative',zIndex:2}},
+            ce('path',{d:'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18',stroke:'var(--green)',strokeWidth:'1.8',strokeLinecap:'round'}))
+        ),
+        ce('div',{className:'modal-title'},'SIGES'),
+        ce('div',{className:'modal-subtitle'},'Sensor de Colheta · Uíge')
+      ),
+      ce('div',{className:'modal-div'}),
+
+      ce('div',{className:'modal-field'},
+        ce('span',{className:'modal-lbl'},'NOME / ID DO AGENTE'),
+        ce('div',{className:'modal-input-wrap'},
+          ce('input',{
+            ref:nameRef, className:'modal-input', type:'text',
+            placeholder:'Ex: João Silva ou AGT-042', value:name, maxLength:50,
+            disabled:loading||status==='ok',
+            style:{borderColor:ib,boxShadow:ish,transition:'.25s'},
+            onChange:function(e){setName(e.target.value);setErr('');setStatus('idle');setAgentData(null);},
+            onKeyDown:function(e){if(e.key==='Enter'){status==='ok'?handleIniciar():handleLogin();}}
+          }),
+          status==='ok'
+            ?ce('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2.5',className:'modal-input-ico'},ce('path',{d:'M20 6L9 17l-5-5'}))
+            :status==='denied'||status==='inactive'
+              ?ce('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'var(--red)',strokeWidth:'2',className:'modal-input-ico'},ce('line',{x1:'18',y1:'6',x2:'6',y2:'18'}),ce('line',{x1:'6',y1:'6',x2:'18',y2:'18'}))
+              :loading
+                ?ce('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'var(--cyan)',strokeWidth:'2',className:'modal-input-ico spin'},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'}))
+                :ce('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2',className:'modal-input-ico'},
+                    ce('path',{d:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'}),ce('circle',{cx:'12',cy:'7',r:'4'}))
+        )
+      ),
+
+      err&&ce('div',{className:'modal-err'},
+        ce('svg',{width:11,height:11,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+          ce('circle',{cx:'12',cy:'12',r:'10'}),ce('line',{x1:'12',y1:'8',x2:'12',y2:'12'}),ce('line',{x1:'12',y1:'16',x2:'12.01',y2:'16'})),
+        err),
+
+      status==='ok'&&agentData&&ce('div',{className:'modal-agent-card'},
+        ce('div',{className:'modal-agent-hdr'},'AGENTE IDENTIFICADO ✓'),
+        ce('div',{className:'modal-agent-row'},
+          ce('span',{className:'modal-agent-lbl'},'Nome'),
+          ce('span',{className:'modal-agent-val'},agentData.nome||name)),
+        agentData.cargo&&ce('div',{className:'modal-agent-row'},
+          ce('span',{className:'modal-agent-lbl'},'Cargo'),
+          ce('span',{style:{fontSize:'11px',fontWeight:600,color:'var(--t2)'}},agentData.cargo)),
+        ce('div',{className:'modal-agent-row'},
+          ce('span',{className:'modal-agent-lbl'},'Bairro'),
+          ce('span',{style:{fontSize:'12px',fontWeight:700,color:'var(--cyan)'}},
+            agentData.bairro?(agentData.bairro+(agentData.provincia?', '+agentData.provincia:''))
+              :ce('span',{style:{color:'var(--yellow)',fontSize:'10px'}},'Não definido')))
+      ),
+
+      status!=='ok'
+        ?ce('button',{className:'modal-btn',onClick:handleLogin,disabled:loading,style:{opacity:loading?.6:1}},
+            loading?ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2',className:'spin'},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'})):
+                    ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},ce('circle',{cx:'11',cy:'11',r:'8'}),ce('path',{d:'m21 21-4.35-4.35'})),
+            loading?'A VERIFICAR...':'VERIFICAR AGENTE')
+        :ce('button',{className:'modal-btn',onClick:handleIniciar,disabled:loading,
+              style:{background:'linear-gradient(135deg,var(--g1),var(--g2))',
+                     borderColor:'var(--green)',boxShadow:'0 0 18px var(--shadow-color)',opacity:loading?.6:1}},
+            loading?ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2',className:'spin'},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'})):
+                    ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},ce('path',{d:'M5 12h14'}),ce('path',{d:'m12 5 7 7-7 7'})),
+            loading?'A INICIAR...':'INICIAR COLHETA'),
+
+      ce('div',{className:'modal-footer'},'SIGES · Sistema Integrado de Gestão Epidemiológica · Uíge, Angola')
+    )
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// MAP DIV
+// ═══════════════════════════════════════════════════════════════
+function MapDiv(props){
+  var divRef=useRef(null); var mounted=useRef(false);
+  useEffect(function(){
+    if(!window._mapInstance) mounted.current=false;
+    if(mounted.current||!props.mapsReady||!divRef.current)return;
+    mounted.current=true; window.mountMap(divRef.current);
+  });
+  return props.mapsReady
+    ?ce('div',{id:'map-el',ref:divRef})
+    :ce('div',{className:'map-loading-cover'},
+        ce('svg',{className:'spin',width:24,height:24,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'})),
+        ce('span',{style:{fontSize:'9px',color:'var(--t2)',fontFamily:"'Space Mono',monospace",letterSpacing:'.12em'}},'A CARREGAR MAPA...'));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// DOENÇA SELECTOR (lista com pesquisa + OUTRAS personalizável)
+// ═══════════════════════════════════════════════════════════════
+function DoencaSelector(props){
+  // props: value, onChange, err, onCustomChange, customValue
+  var s=useState(''); var search=s[0]; var setSearch=s[1];
+  var [showCustom, setShowCustom] = useState(false);
+  
+  var filtradas=useMemo(function(){
+    if(!search)return DOENCAS;
+    var q=search.toLowerCase();
+    return DOENCAS.filter(function(d){ 
+      return d.label.toLowerCase().includes(q) || d.cat.includes(q); 
+    });
+  },[search]);
+
+  // Quando "outras" é selecionado, mostrar campo personalizado
+  useEffect(function(){
+    if(props.value === 'outras') {
+      setShowCustom(true);
+    } else {
+      setShowCustom(false);
+    }
+  }, [props.value]);
+
+  return ce('div',null,
+    ce('span',{className:'fl'},'DOENÇA A REGISTAR'+(props.err?' ⚠':'')),
+    
+    // Search
+    ce('input',{
+      className:'doenca-search',type:'text',
+      placeholder:'🔍  Pesquisar doença...',
+      value:search,
+      onChange:function(e){setSearch(e.target.value);},
+      style:{outline:'none'}
+    }),
+    
+    // Preview da doença selecionada (se não for "outras")
+    props.value && props.value !== 'outras' && ce('div',{style:{
+      display:'flex',alignItems:'center',gap:7,padding:'7px 10px',
+      background:'var(--g1)',border:'1.5px solid var(--border-strong)',
+      borderRadius:8,marginBottom:7
+    }},
+      ce('span',{style:{fontSize:'15px'}},DOENCA_MAP[props.value]?DOENCA_MAP[props.value].icone:''),
+      ce('span',{style:{fontSize:'12px',fontWeight:700,color:'var(--t1)',flex:1}},
+        DOENCA_MAP[props.value]?DOENCA_MAP[props.value].label:''),
+      ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2.5'},ce('path',{d:'M20 6L9 17l-5-5'}))
+    ),
+    
+    // Campo personalizado para "Outras Doenças"
+    showCustom && ce('div',{className:'outra-doenca-container'},
+      ce('div',{className:'outra-doenca-label'},'ESPECIFIQUE A DOENÇA'),
+      ce('input',{
+        className:'outra-doenca-input',
+        type:'text',
+        placeholder:'Ex: COVID-19, Chikungunya...',
+        value:props.customValue || '',
+        onChange:function(e){props.onCustomChange(e.target.value);},
+        autoFocus:true
+      }),
+      ce('div',{className:'outra-doenca-hint'},'Digite o nome da doença que será registada')
+    ),
+    
+    // Grid de doenças
+    ce('div',{className:'doenca-grid',style:{
+      border:props.err?'1.5px solid var(--red)':'1.5px solid var(--border-light)',
+      borderRadius:10,padding:6,background:'var(--input-bg)',maxHeight:200,overflowY:'auto'
+    }},
+      filtradas.map(function(d){
+        var sel=props.value===d.key;
+        return ce('button',{
+          key:d.key, className:'doenca-btn'+(sel?' sel':''),
+          style:{borderColor:sel?d.cor+'66':'var(--border-light)',
+                 background:sel?d.cor+'14':'var(--input-bg)'},
+          onClick:function(){
+            props.onChange(d.key);
+            if(d.key !== 'outras') {
+              props.onCustomChange(''); // Limpar campo personalizado
+            }
+          }
+        },
+          ce('span',{className:'doenca-ico'},d.icone),
+          ce('span',{className:'doenca-nm',style:{color:sel?d.cor:undefined}},d.label)
+        );
+      })
+    )
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+// APP
+// ═══════════════════════════════════════════════════════════════
+function App(){
+  // Tema - NOVO
+  var savedTheme = localStorage.getItem(LS_THEME) || 'dark';
+  var [theme, setTheme] = useState(savedTheme);
+  
+  // Aplicar tema ao root
+  useEffect(function(){
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(LS_THEME, theme);
+  }, [theme]);
+  
+  function toggleTheme(){
+    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
+  }
+
+  // Sessão
+  var sa=useState(null);  var session=sa[0];  var setSession=sa[1];
+  var sb=useState(false); var appReady=sb[0]; var setAppReady=sb[1];
+  var sc2=useState(false);var conflict=sc2[0];var setConflict=sc2[1];
+
+  // UI
+  var b=useState('mapa');         var tab=b[0];         var setTab=b[1];
+  var c=useState(window._mapsReady);var mapsReady=c[0]; var setMapsReady=c[1];
+  var d=useState(null);           var loc=d[0];          var setLoc=d[1];
+  var f=useState('A obter localização...'); var locName=f[0]; var setLocName=f[1];
+  var g=useState(false);          var tracking=g[0];     var setTracking=g[1];
+  var h=useState(null);           var watchId=h[0];      var setWatchId=h[1];
+  var i=useState('AGUARDANDO');   var stText=i[0];       var setStText=i[1];
+  var j=useState('x');            var stType=j[0];       var setStType=j[1];
+  var k=useState([]);             var cases=k[0];        var setCases=k[1];
+
+  // Form estado
+  var l=useState({doenca:'',tipo:'suspeito',sev:'leve', customDoenca:''}); 
+  var form=l[0]; var setForm=l[1];
+  var m=useState(false);          var sub=m[0];          var setSub=m[1];
+  var n=useState(null);           var toast=n[0];        var setToast=n[1];
+
+  // Bio
+  var o=useState('AGUARDANDO CONFIRMAÇÃO'); var bioSt=o[0]; var setBioSt=o[1];
+  var p=useState(false);          var scanning=p[0];     var setScanning=p[1];
+  var q=useState(0);              var scanPct=q[0];      var setScanPct=q[1];
+  var r=useState(false);          var bioShake=r[0];     var setBioShake=r[1];
+
+  // Erros form
+  var ea=useState(false); var doencaErr=ea[0]; var setDoencaErr=ea[1];
+  var eb=useState(false); var tipoErr=eb[0];   var setTipoErr=eb[1];
+  var ec=useState(false); var sevErr=ec[0];    var setSevErr=ec[1];
+  var ed=useState(false); var customErr=ed[0]; var setCustomErr=ed[1];
+
+  var scanIv=useRef(null); var toastTm=useRef(null); var sessionLis=useRef(null);
+
+  // ── Restaurar sessão ──
+  useEffect(function(){
+    var saved=loadSession();
+    if(saved&&saved.agentKey&&saved.sessionToken){
+      db.ref('agentes-campo/'+saved.agentKey+'/_sessionToken').once('value',function(snap){
+        if(snap.val()===saved.sessionToken){ setSession(saved); }
+        else { clearSession(); }
+        setAppReady(true);
+      },function(){ setSession(saved); setAppReady(true); });
+    } else { clearSession(); setAppReady(true); }
+  },[]);
+
+  // ── Listener sessão ──
+  useEffect(function(){
+    if(!session)return;
+    if(sessionLis.current){ sessionLis.current(); sessionLis.current=null; }
+    var ref=db.ref('agentes-campo/'+session.agentKey);
+    sessionLis.current=ref.on('value',function(snap){
+      var d2=snap.val();
+      if(!d2)return;
+      if(d2._sessionToken&&d2._sessionToken!==session.sessionToken&&d2._sessionDevice!==getDeviceId()){
+        clearSession(); setConflict(true); setSession(null);
+      }
+    });
+    return function(){ if(sessionLis.current){ ref.off('value',sessionLis.current); sessionLis.current=null; } };
+  },[session]);
+
+  // ── Logout ──
+  function handleLogout(){
+    if(!session)return;
+    db.ref('agentes-campo/'+session.agentKey).update({_sessionToken:null,_sessionDevice:null}).catch(function(){});
+    clearSession(); window.destroyMap();
+    setSession(null); setConflict(false);
+    setForm({doenca:'',tipo:'suspeito',sev:'leve', customDoenca:''}); setTab('mapa');
+  }
+
+  function handleConfirm(data){ setSession(data); setConflict(false); }
+
+  // ── Maps ──
+  useEffect(function(){
+    if(window._mapsReady){setMapsReady(true);return;}
+    function hh(){setMapsReady(true);}
+    window.addEventListener('mapsReady',hh);
+    return function(){window.removeEventListener('mapsReady',hh);};
+  },[]);
+
+  // ── GPS inicial ──
+  useEffect(function(){
+    if(!navigator.geolocation){setStText('SEM GPS');setStType('r');return;}
+    setStText('OBTENDO GPS...');setStType('x');
+    navigator.geolocation.getCurrentPosition(
+      function(pos){onPos(pos);},
+      function(err){setStText(err.code===1?'GPS NEGADO':'ERRO GPS');setStType('r');},
+      {enableHighAccuracy:true,timeout:25000,maximumAge:0}
+    );
+  },[]);
+
+  // ── Carregar TODOS os casos de TODAS as doenças ──
+  useEffect(function(){
+    var allCases={}; var loaded=0;
+    DOENCAS.forEach(function(doenca){
+      var ref=db.ref(doenca.db);
+      ref.on('value',function(snap){
+        var d2=snap.val();
+        allCases[doenca.key]=d2?Object.entries(d2).map(function(e){
+          var cv=e[1];
+          return Object.assign({},cv,{id:e[0],doenca:doenca.key,
+            coordenadas:{lat:parseFloat((cv.coordenadas&&cv.coordenadas.lat)||0),
+                         lng:parseFloat((cv.coordenadas&&cv.coordenadas.lng)||0)}});
+        }):[];
+        loaded++;
+        var merged=Object.values(allCases).flat().sort(function(a,b){
+          return (b.timestamp||0)<(a.timestamp||0)?-1:1;
+        });
+        setCases(merged);
+        window.paintCases(merged);
+      });
+    });
+    return function(){
+      DOENCAS.forEach(function(doenca){ db.ref(doenca.db).off(); });
+    };
+  },[]);
+
+  var onPos=useCallback(function(pos){
+    var lat=pos.coords.latitude,lng=pos.coords.longitude,acc=pos.coords.accuracy;
+    window.moveAgent(lat,lng,acc);
+    setLoc(function(prev){return Object.assign({},prev||{},{lat:lat,lng:lng,accuracy:acc});});
+    setStText('GPS ACTIVO');setStType('g');
+    if(window._mapsReady&&window.google&&window.google.maps){
+      var geocoder=new google.maps.Geocoder();
+      geocoder.geocode({location:{lat:lat,lng:lng},language:'pt'},function(res,st){
+        if(st==='OK'&&res&&res.length){
+          function find(type){
+            for(var x=0;x<res.length;x++){
+              var c2=res[x].address_components.find(function(cc){return cc.types.indexOf(type)>=0;});
+              if(c2)return c2.long_name;
+            }
+            return null;
+          }
+          var prov=find('administrative_area_level_1');
+          var mun=find('locality')||find('administrative_area_level_2');
+          var disp=mun&&mun!==prov?mun+(prov?', '+prov:''):prov||lat.toFixed(4)+', '+lng.toFixed(4);
+          setLocName(disp);
+          setLoc(function(prev){return Object.assign({},prev||{},{lat:lat,lng:lng,accuracy:acc,locLabel:disp});});
+        } else {
+          setLocName(lat.toFixed(5)+', '+lng.toFixed(5));
+        }
+      });
+    } else {
+      setLocName(lat.toFixed(5)+', '+lng.toFixed(5));
+    }
+  },[]);
+
+  function startTrack(){
+    if(!navigator.geolocation)return;
+    var id=navigator.geolocation.watchPosition(
+      function(pos){onPos(pos);setStText('RASTREANDO');setStType('g');},
+      function(){setStText('FALHA GPS');setStType('r');},
+      {enableHighAccuracy:true,timeout:25000,maximumAge:0}
+    );
+    setWatchId(id);setTracking(true);
+  }
+  function stopTrack(){
+    if(watchId!=null)navigator.geolocation.clearWatch(watchId);
+    setWatchId(null);setTracking(false);setStText('GPS PARADO');setStType('x');
+  }
+  function syncGps(){
+    if(!navigator.geolocation)return;
+    setStText('SYNC...');setStType('x');
+    navigator.geolocation.getCurrentPosition(
+      function(pos){onPos(pos);},
+      function(){setStText('ERRO GPS');setStType('r');},
+      {enableHighAccuracy:true,timeout:25000,maximumAge:0}
+    );
+  }
+
+  function showToast(msg,type){
+    clearTimeout(toastTm.current);
+    setToast({msg:msg,type:type||'succ'});
+    toastTm.current=setTimeout(function(){setToast(null);},3500);
+  }
+
+  function doSubmit(){
+    if(!loc){showToast('SEM COORDENADAS GPS','err');return;}
+    
+    // Validação da doença
+    var doencaInfo = null;
+    var doencaKey = form.doenca;
+    var doencaLabel = '';
+    
+    if(form.doenca === 'outras') {
+      if(!form.customDoenca || form.customDoenca.trim() === '') {
+        setCustomErr(true);
+        showToast('ESPECIFIQUE O NOME DA DOENÇA','err');
+        return;
+      }
+      setCustomErr(false);
+      doencaLabel = form.customDoenca.trim();
+      doencaInfo = DOENCA_MAP['outras'];
+    } else {
+      doencaInfo = DOENCA_MAP[form.doenca];
+      if(!doencaInfo){showToast('SELECCIONE A DOENÇA','err');return;}
+      doencaLabel = doencaInfo.label;
+    }
+    
+    var bairroFinal=session&&session.bairro?(session.bairro+(session.provincia?', '+session.provincia:'')): locName||'';
+    setSub(true);
+    
+    // Preparar dados para enviar
+    var casoData = {
+      agente:session?session.name:'',
+      dispositivo:'siges-sensor-mobile',
+      doenca:form.doenca === 'outras' ? 'outras' : form.doenca,
+      doencaPersonalizada: form.doenca === 'outras' ? form.customDoenca.trim() : '',
+      tipoCaso:form.tipo,
+      gravidade:form.sev,
+      bairro:bairroFinal,
+      coordenadas:{lat:loc.lat.toString(),lng:loc.lng.toString(),precisao:loc.accuracy||0},
+      timestamp:new Date().toISOString(),
+      dataHora:new Date().toLocaleString('pt-BR',{timeZone:'Africa/Luanda'})
+    };
+    
+    db.ref(doencaInfo.db).push(casoData)
+    .then(function(){
+      showToast('🔍 CASO DE '+(form.doenca === 'outras' ? form.customDoenca.toUpperCase() : doencaInfo.label.toUpperCase())+' REGISTADO ✓');
+      if(navigator.vibrate)navigator.vibrate([80,50,40]);
+      setBioSt('REGISTO CONCLUÍDO ✓ — '+(form.doenca === 'outras' ? form.customDoenca : doencaInfo.label));
+      setTimeout(function(){
+        setBioSt('AGUARDANDO CONFIRMAÇÃO');
+        // Limpar formulário após registro bem-sucedido
+        setForm({doenca:'',tipo:'suspeito',sev:'leve', customDoenca:''});
+      },3500);
+    }).catch(function(){
+      showToast('ERRO NA TRANSMISSÃO','err');
+    }).finally(function(){setSub(false);});
+  }
+
+  function startBio(){
+    if(scanning){cancelBio();return;}
+    var hasErr=false;
+    if(!form.doenca){setDoencaErr(true);hasErr=true;}else setDoencaErr(false);
+    
+    // Validação especial para "outras"
+    if(form.doenca === 'outras' && (!form.customDoenca || form.customDoenca.trim() === '')) {
+      setCustomErr(true);
+      hasErr=true;
+    } else {
+      setCustomErr(false);
+    }
+    
+    if(!form.tipo){setTipoErr(true);hasErr=true;}else setTipoErr(false);
+    if(!form.sev){setSevErr(true);hasErr=true;}else setSevErr(false);
+    if(!loc){showToast('SEM GPS — pressione SYNC','err');shake();return;}
+    if(hasErr){shake();setBioSt('PREENCHA TODOS OS CAMPOS');setTimeout(function(){setBioSt('AGUARDANDO CONFIRMAÇÃO');},2500);return;}
+    
+    setScanning(true);setScanPct(0);
+    var doencaLabel = form.doenca === 'outras' ? form.customDoenca : (DOENCA_MAP[form.doenca]?.label || '');
+    setBioSt('A CONFIRMAR '+(doencaLabel ? doencaLabel.toUpperCase() : '')+'...');
+    
+    var iv=setInterval(function(){
+      setScanPct(function(prev){
+        var n2=prev+8;
+        if(n2>=100){
+          clearInterval(iv);setScanning(false);setBioSt('CONFIRMADO ✓');
+          setTimeout(function(){doSubmit();},400);
+          return 100;
+        }
+        return n2;
+      });
+    },200);
+    scanIv.current=iv;
+  }
+  
+  function shake(){setBioShake(true);setTimeout(function(){setBioShake(false);},500);}
+  function cancelBio(){
+    clearInterval(scanIv.current);
+    setScanning(false);setScanPct(0);setBioSt('CANCELADO');
+    setTimeout(function(){setBioSt('AGUARDANDO CONFIRMAÇÃO');},2000);
+  }
+  useEffect(function(){return function(){clearInterval(scanIv.current);};},[]);
+
+  // Stats
+  var totalCases=cases.length;
+  var conf=cases.filter(function(c){return c.tipoCaso==='confirmado';}).length;
+  var susp=cases.filter(function(c){return c.tipoCaso==='suspeito';}).length;
+  var pend=cases.filter(function(c){return c.tipoCaso==='pendente-analise';}).length;
+  var desc=cases.filter(function(c){return c.tipoCaso==='descartado';}).length;
+
+  // Contagem por doença (incluindo personalizadas)
+  var porDoenca=useMemo(function(){
+    var acc={};
+    cases.forEach(function(c){
+      if(c.doenca === 'outras' && c.doencaPersonalizada) {
+        var key = 'outras_' + c.doencaPersonalizada;
+        acc[key] = (acc[key] || 0) + 1;
+      } else {
+        acc[c.doenca] = (acc[c.doenca] || 0) + 1;
+      }
+    });
+    return acc;
+  },[cases]);
+
+  // Casos filtrados por bairro do agente
+  var sessionBairro=session&&session.bairro?session.bairro:'';
+  var filteredCases=sessionBairro
+    ?cases.filter(function(c){return c.bairro&&c.bairro.toLowerCase().includes(sessionBairro.toLowerCase());})
+    :cases;
+
+  // ── LOADING ──
+  if(!appReady) return ce('div',{style:{flex:1,display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',background:'var(--bg)'}},
+    ce('svg',{className:'spin',width:30,height:30,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'}))
+  );
+
+  if(conflict) return ce(ConflictScreen,{onRelogin:function(){setConflict(false);}});
+  if(!session) return ce(Onboarding,{onConfirm:handleConfirm});
+
+  var agentName=session.name;
+
+  return ce(React.Fragment,null,
+
+    // ── HEADER ──
+    ce('header',{className:'hdr'},
+      ce('div',{className:'hdr-brand'},
+        ce('div',{className:'hdr-ico'},
+          ce('svg',{width:17,height:17,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'1.8',style:{filter:'drop-shadow(0 0 5px var(--green))'}},
+            ce('path',{d:'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'}))
+        ),
+        ce('div',null,
+          ce('div',{className:'hdr-t'},'SIGES'),
+          ce('div',{className:'hdr-s'},'SENSOR · UÍGE'))
+      ),
+      ce('div',{className:'hdr-right'},
+        ce('div',{style:{display:'flex',alignItems:'center',gap:5}},
+          // BOTÃO DE TEMA - NOVO
+          ce('button',{className:'theme-toggle',onClick:toggleTheme, title: theme === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro'},
+            theme === 'dark' 
+              ? ce('svg',{width:12,height:12,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+                  ce('circle',{cx:'12',cy:'12',r:'5'}),ce('path',{d:'M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42'}))
+              : ce('svg',{width:12,height:12,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+                  ce('path',{d:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'})),
+            theme === 'dark' ? ' CLARO' : ' ESCURO'
+          ),
+          ce('div',{className:'agent-badge'},
+            ce('svg',{width:10,height:10,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},
+              ce('path',{d:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'}),ce('circle',{cx:'12',cy:'7',r:'4'})),
+            ce('span',{className:'agent-badge-name'},agentName)
+          ),
+          ce('button',{className:'btn-sair',onClick:function(){
+            if(confirm('Terminar sessão de "'+agentName+'"?')){ handleLogout(); }
+          }},
+            ce('svg',{width:9,height:9,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2.5'},
+              ce('path',{d:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'}),ce('polyline',{points:'16 17 21 12 16 7'}),ce('line',{x1:'21',y1:'12',x2:'9',y2:'12'})),
+            'SAIR')
+        ),
+        ce('div',{className:'spill'},
+          ce('span',{className:'dot dot-'+stType}),
+          ce('span',{className:'sp-txt '+(stType==='g'?'sp-g':stType==='r'?'sp-r':'sp-x')},stText))
+      )
+    ),
+
+    // ── TOAST ──
+    toast&&ce('div',{className:'toast '+(toast.type==='succ'?'tsucc':'terr')},
+      toast.type==='succ'
+        ?ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2.5'},ce('path',{d:'M20 6L9 17l-5-5'}))
+        :ce('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2.5'},
+            ce('circle',{cx:'12',cy:'12',r:'10'}),ce('line',{x1:'12',y1:'8',x2:'12',y2:'12'}),ce('line',{x1:'12',y1:'16',x2:'12.01',y2:'16'})),
+      toast.msg),
+
+    ce('div',{className:'content-wrap'},
+
+      // ── MAPA (sempre visível no topo) ──
+      ce('div',{className:'map-section'},
+        ce(MapDiv,{mapsReady:mapsReady}),
+        ce('div',{className:'map-bar'},
+          ce('svg',{width:10,height:10,viewBox:'0 0 24 24',fill:'none',stroke:loc?'var(--green)':'var(--t3)',strokeWidth:'2'},
+            ce('path',{d:'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z'}),ce('circle',{cx:'12',cy:'10',r:'3'})),
+          ce('span',{className:'map-bar-loc'},locName),
+          loc&&ce('span',{className:'map-bar-coord'},loc.lat.toFixed(4)+', '+loc.lng.toFixed(4))
+        )
+      ),
+
+      ce('div',{className:'scroll'},
+        ce('div',{className:'pg'},
+
+          // ══ ABA MAPA ══
+          tab==='mapa'&&ce(React.Fragment,null,
+            // GPS controls
+            ce('div',{className:'card'},
+              ce('div',{className:'ch'},
+                ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--yellow)',strokeWidth:'2'},
+                  ce('polyline',{points:'22,12 18,12 15,21 9,3 6,12 2,12'})),
+                ce('span',{className:'ct'},'CONTROLO GPS')),
+              ce('div',{className:'cb'},
+                ce('div',{className:'trow'},
+                  ce('button',{className:'btn grn',onClick:startTrack,disabled:tracking},
+                    ce('svg',{viewBox:'0 0 24 24',fill:'currentColor'},ce('polygon',{points:'5,3 19,12 5,21'})),'INICIAR'),
+                  ce('button',{className:'btn red',onClick:stopTrack,disabled:!tracking},
+                    ce('svg',{viewBox:'0 0 24 24',fill:'currentColor'},ce('rect',{x:'6',y:'6',width:'12',height:'12'})),'PARAR'),
+                  ce('button',{className:'btn',onClick:syncGps},
+                    ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'2'},
+                      ce('path',{d:'M23 4v6h-6'}),ce('path',{d:'M20.49 15a9 9 0 1 1-2.12-9.36L23 10'})),'SYNC')))
+            ),
+            // Legenda doenças
+            ce('div',{className:'card'},
+              ce('div',{className:'ch'},
+                ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--lgreen)',strokeWidth:'2'},
+                  ce('circle',{cx:'12',cy:'12',r:'10'}),ce('line',{x1:'12',y1:'8',x2:'12',y2:'12'}),ce('line',{x1:'12',y1:'16',x2:'12.01',y2:'16'})),
+                ce('span',{className:'ct'},'LEGENDA — DOENÇAS ACTIVAS')),
+              ce('div',{className:'cb'},
+                ce('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:5}},
+                  DOENCAS.filter(function(d){return (porDoenca[d.key]||0)>0;}).map(function(d){
+                    return ce('div',{key:d.key,style:{display:'flex',alignItems:'center',gap:6,padding:'4px 0'}},
+                      ce('span',{style:{width:7,height:7,borderRadius:'50%',background:d.cor,boxShadow:'0 0 5px '+d.cor,flexShrink:0,display:'block'}}),
+                      ce('span',{style:{fontSize:'10px',color:'var(--t2)',fontWeight:600,flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},d.icone+' '+d.label),
+                      ce('span',{style:{fontSize:'9px',fontFamily:"'Space Mono',monospace",color:d.cor,flexShrink:0}},porDoenca[d.key]||0)
+                    );
+                  })
+                ),
+                Object.values(porDoenca).every(function(v){return v===0;})&&
+                  ce('div',{style:{fontSize:'10px',color:'var(--t3)',textAlign:'center',padding:'10px 0'}},
+                    'Nenhum caso registado ainda')
+              )
+            )
+          ),
+
+          // ══ ABA REGISTO ══
+          tab==='registro'&&ce('div',{className:'card'},
+            ce('div',{className:'ch'},
+              ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--blue)',strokeWidth:'2'},
+                ce('path',{d:'M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2z'}),ce('path',{d:'M12 8v4l3 3'})),
+              ce('span',{className:'ct'},'REGISTO DE CASO')),
+            ce('div',{className:'cb'},
+              // Agente info
+              ce('div',{className:'agent-info'},
+                ce('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},
+                  ce('path',{d:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'}),ce('circle',{cx:'12',cy:'7',r:'4'})),
+                ce('div',{style:{flex:1,minWidth:0}},
+                  ce('div',{className:'agent-info-lbl'},'AGENTE'),
+                  ce('div',{className:'agent-info-name'},agentName)),
+                ce('button',{className:'agent-change',onClick:function(){if(confirm('Terminar sessão?')){handleLogout();}}},'sair')
+              ),
+
+              // Sem GPS
+              !loc&&ce('div',{className:'warn-box'},'⚠ A aguardar GPS… Vá ao MAPA → SYNC'),
+
+              // Bairro fixo
+              ce('label',{className:'fl'},'BAIRRO DE COLHETA'),
+              ce('div',{className:'bairro-info'},
+                ce('svg',{width:12,height:12,viewBox:'0 0 24 24',fill:'none',stroke:'var(--cyan)',strokeWidth:'2',style:{flexShrink:0}},
+                  ce('path',{d:'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z'}),ce('circle',{cx:'12',cy:'10',r:'3'})),
+                ce('span',{className:'bairro-info-txt'},
+                  session&&session.bairro
+                    ?(session.bairro+(session.provincia?', '+session.provincia:''))
+                    :'Não definido — contacte supervisor'),
+                ce('svg',{width:10,height:10,viewBox:'0 0 24 24',fill:'none',stroke:'var(--t3)',strokeWidth:'2'},
+                  ce('rect',{x:'3',y:'11',width:'18',height:'11',rx:'2'}),ce('path',{d:'M7 11V7a5 5 0 0 1 10 0v4'}))
+              ),
+
+              // ── SELECTOR DE DOENÇA ──
+              ce(DoencaSelector,{
+                value:form.doenca,
+                err:doencaErr || customErr,
+                customValue:form.customDoenca,
+                onCustomChange:function(val){setForm(Object.assign({},form,{customDoenca:val}));setCustomErr(false);},
+                onChange:function(key){setForm(Object.assign({},form,{doenca:key}));setDoencaErr(false);}
+              }),
+
+              ce('div',{className:'divider'}),
+
+              // Tipo de caso
+              ce('label',{className:'fl'},'TIPO DE CASO'),
+              ce('select',{className:'fs'+(tipoErr?' err-field':''),value:form.tipo,
+                onChange:function(e){setForm(Object.assign({},form,{tipo:e.target.value}));setTipoErr(false);}},
+                ce('option',{value:'suspeito'},'Suspeito'),
+                ce('option',{value:'confirmado'},'Confirmado'),
+                ce('option',{value:'pendente-analise'},'Pendente Análise'),
+                ce('option',{value:'descartado'},'Descartado')),
+
+              // Gravidade
+              ce('label',{className:'fl'},'GRAVIDADE'),
+              ce('select',{className:'fs'+(sevErr?' err-field':''),value:form.sev,
+                onChange:function(e){setForm(Object.assign({},form,{sev:e.target.value}));setSevErr(false);}},
+                ce('option',{value:'leve'},'Leve'),
+                ce('option',{value:'moderado'},'Moderado'),
+                ce('option',{value:'grave'},'Grave'),
+                ce('option',{value:'critico'},'Crítico')),
+
+              ce('div',{className:'divider'}),
+
+              // ── BIOMÉTRICO ──
+              ce('div',{className:'biow'},
+                ce('div',{
+                  className:'bior'+(scanning?' sc':'')+(bioShake?' err-shake':''),
+                  onClick:startBio,
+                  style:{borderColor:form.doenca&&!scanning?
+                    (form.doenca === 'outras' ? 'var(--purple)' : (DOENCA_MAP[form.doenca]?.cor||'var(--border-medium)'))
+                    :'var(--border-medium)'}
+                },
+                  ce('div',{className:'bior-bg',style:{
+                    background:form.doenca&&!scanning?
+                      (form.doenca === 'outras' ? 'radial-gradient(circle,var(--purple)18,transparent 70%)' : 'radial-gradient(circle,'+DOENCA_MAP[form.doenca]?.cor+'18,transparent 70%)')
+                      :'radial-gradient(circle,var(--g1),transparent 70%)'
+                  }}),
+                  ce('div',{className:'bior-bd',style:{
+                    borderColor:scanning?'var(--green)':
+                      form.doenca?(form.doenca === 'outras' ? 'var(--purple)' : DOENCA_MAP[form.doenca]?.cor+'55')
+                      :'var(--border-medium)'
+                  }}),
+                  scanning&&ce('div',{className:'biofill',style:{height:scanPct+'%',
+                    background:form.doenca?
+                      (form.doenca === 'outras' ? 'var(--purple)22' : DOENCA_MAP[form.doenca]?.cor+'22')
+                      :'var(--g1)'}}),
+                  sub
+                    ?ce('svg',{className:'spin',viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2',style:{width:38,height:38}},ce('path',{d:'M21 12a9 9 0 1 1-6.219-8.56'}))
+                    :scanning
+                      ?ce('svg',{viewBox:'0 0 24 24',fill:form.doenca?(form.doenca === 'outras' ? 'var(--purple)' : DOENCA_MAP[form.doenca]?.cor):'#ef4444',style:{width:38,height:38,filter:'drop-shadow(0 0 8px '+(form.doenca?(form.doenca === 'outras' ? 'var(--purple)' : DOENCA_MAP[form.doenca]?.cor):'#ef4444')+')'}},ce('rect',{x:'6',y:'6',width:'12',height:'12'}))
+                      :form.doenca&&DOENCA_MAP[form.doenca]
+                        ?ce('span',{style:{fontSize:'36px',lineHeight:1,position:'relative',zIndex:2}},
+                            form.doenca === 'outras' ? '🔍' : DOENCA_MAP[form.doenca].icone)
+                        :ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'1.5',style:{width:38,height:38}},
+                            ce('path',{d:'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'}))
+                ),
+                ce('div',{className:'bios'+(bioShake?' err-txt':'')},bioSt),
+                scanning&&ce('div',{className:'pbar'},
+                  ce('div',{className:'pfill',style:{width:scanPct+'%',
+                    background:form.doenca?
+                      (form.doenca === 'outras' ? 'linear-gradient(90deg,var(--purple),var(--purple)aa)' : 'linear-gradient(90deg,'+DOENCA_MAP[form.doenca]?.cor+','+DOENCA_MAP[form.doenca]?.cor+'aa)')
+                      :'linear-gradient(90deg,var(--green),var(--lgreen))'}})),
+                ce('div',{className:'bhint'},
+                  scanning?'Aguarde a confirmação...\nToque para cancelar'
+                  :form.doenca?
+                    (form.doenca === 'outras' ? 
+                      (form.customDoenca ? 'Doença: '+form.customDoenca+'\nToque para registar' : 'Especifique a doença acima')
+                      : 'Doença: '+DOENCA_MAP[form.doenca]?.label+'\nToque para registar o caso')
+                  :'Seleccione a doença e toque\npara confirmar o registo')
+              )
+            )
+          ),
+
+          // ══ ABA STATS ══
+          tab==='stats'&&ce(React.Fragment,null,
+            // Totais
+            ce('div',{className:'card'},
+              ce('div',{className:'ch'},
+                ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--yellow)',strokeWidth:'2'},
+                  ce('polyline',{points:'23 6 13.5 15.5 8.5 10.5 1 18'}),ce('polyline',{points:'17 6 23 6 23 12'})),
+                ce('span',{className:'ct'},'ESTATÍSTICAS GERAIS'),
+                ce('span',{style:{fontSize:'9px',color:'var(--t2)',fontFamily:"'Space Mono',monospace"}},totalCases+' casos')),
+              ce('div',{className:'cb'},
+                ce('div',{className:'sgrid'},
+                  [['TOTAL',totalCases,'vg'],['CONFIRMADOS',conf,'vr'],['SUSPEITOS',susp,'vy'],['PENDENTES',pend,'vb'],
+                   ['DESCARTADOS',desc,'vg'],['DOENÇAS ACTIVAS',Object.keys(porDoenca).length,'vp']].map(function(it){
+                    return ce('div',{key:it[0],className:'sc2'},
+                      ce('div',{className:'slb'},it[0]),
+                      ce('div',{className:'sv '+it[2]},it[1]));
+                  }))
+              )
+            ),
+            // Por doença
+            ce('div',{className:'card'},
+              ce('div',{className:'ch'},
+                ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},
+                  ce('path',{d:'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'})),
+                ce('span',{className:'ct'},'CASOS POR DOENÇA')),
+              ce('div',{className:'cb'},
+                Object.entries(porDoenca).map(function(entry){
+                  var key=entry[0]; var n=entry[1];
+                  if(n===0)return null;
+                  
+                  // Verificar se é doença personalizada
+                  var isCustom = key.startsWith('outras_');
+                  var displayLabel = isCustom ? key.replace('outras_', '') : (DOENCA_MAP[key]?.label || key);
+                  var displayIcon = isCustom ? '🔍' : (DOENCA_MAP[key]?.icone || '📋');
+                  var displayColor = isCustom ? 'var(--purple)' : (DOENCA_MAP[key]?.cor || 'var(--t3)');
+                  var pct=totalCases?n/totalCases*100:0;
+                  
+                  return ce('div',{key:key,className:'doenca-stat-row'},
+                    ce('span',{className:'doenca-stat-ico'},displayIcon),
+                    ce('div',{style:{flex:1,minWidth:0}},
+                      ce('div',{className:'doenca-stat-nm'},displayLabel),
+                      ce('div',{className:'doenca-bar-wrap'},
+                        ce('div',{className:'doenca-bar-fill',style:{width:pct+'%',background:displayColor,boxShadow:'0 0 5px '+displayColor+'88',transition:'width .5s'}})
+                      )
+                    ),
+                    ce('span',{className:'doenca-stat-n',style:{color:displayColor}},n)
+                  );
+                }).filter(Boolean),
+                Object.keys(porDoenca).length===0&&
+                  ce('div',{style:{fontSize:'11px',color:'var(--t3)',textAlign:'center',padding:'16px 0'}},
+                    'Nenhum caso registado ainda')
+              )
+            ),
+            // Distribuição status
+            totalCases>0&&ce('div',{className:'card'},
+              ce('div',{className:'ch'},
+                ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--t2)',strokeWidth:'2'},
+                  ce('rect',{x:'3',y:'3',width:'18',height:'18',rx:'2'}),ce('path',{d:'M3 9h18M9 21V9'})),
+                ce('span',{className:'ct'},'DISTRIBUIÇÃO STATUS')),
+              ce('div',{className:'cb'},
+                [['CONFIRMADOS',conf,'var(--red)'],['SUSPEITOS',susp,'var(--yellow)'],
+                 ['PENDENTES',pend,'var(--blue)'],['DESCARTADOS',desc,'var(--green)']].map(function(it){
+                  var pct=totalCases?it[1]/totalCases*100:0;
+                  return ce('div',{key:it[0],style:{marginBottom:9}},
+                    ce('div',{style:{display:'flex',justifyContent:'space-between',marginBottom:3}},
+                      ce('span',{style:{fontSize:'9px',fontWeight:600,letterSpacing:'.07em',color:'var(--t2)'}}, it[0]),
+                      ce('span',{style:{fontSize:'9px',fontFamily:"'Space Mono',monospace",color:it[2]}},it[1])),
+                    ce('div',{style:{height:3,borderRadius:3,background:'var(--g1)',overflow:'hidden'}},
+                      ce('div',{style:{height:'100%',width:pct+'%',background:it[2],borderRadius:3,boxShadow:'0 0 5px '+it[2],transition:'width .5s ease'}}))
+                  );
+                }))
+            )
+          ),
+
+          // ══ ABA CASOS ══
+          tab==='casos'&&ce('div',{className:'card'},
+            ce('div',{className:'ch'},
+              ce('svg',{width:14,height:14,viewBox:'0 0 24 24',fill:'none',stroke:'var(--green)',strokeWidth:'2'},
+                ce('path',{d:'M9 11l3 3L22 4'}),ce('path',{d:'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'})),
+              ce('span',{className:'ct'},'CASOS RECENTES'),
+              ce('span',{style:{fontSize:'9px',color:'var(--t2)',fontFamily:"'Space Mono',monospace"}},filteredCases.length)),
+            ce('div',{style:{padding:'0 14px'}},
+              sessionBairro&&ce('div',{style:{display:'flex',alignItems:'center',gap:5,padding:'7px 0 9px',
+                borderBottom:'1px solid var(--border-light)',marginBottom:2}},
+                ce('svg',{width:9,height:9,viewBox:'0 0 24 24',fill:'none',stroke:'var(--cyan)',strokeWidth:'2'},
+                  ce('path',{d:'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z'}),ce('circle',{cx:'12',cy:'10',r:'3'})),
+                ce('span',{style:{fontSize:'8.5px',color:'var(--cyan)',fontWeight:700,letterSpacing:'.06em'}},'Filtrado: '+sessionBairro),
+                ce('span',{style:{marginLeft:'auto',fontSize:'8.5px',color:'var(--t3)'}},'total: '+cases.length+' globais')
+              ),
+              filteredCases.length===0
+                ?ce('div',{style:{textAlign:'center',padding:'28px 0',color:'var(--t3)',fontSize:'11px'}},'Nenhum caso registado')
+                :filteredCases.slice(0,80).map(function(c){
+                  var doencaInfo=DOENCA_MAP[c.doenca];
+                  var col=dotColor(c.tipoCaso);
+                  var doencaLabel = c.doenca === 'outras' && c.doencaPersonalizada ? c.doencaPersonalizada : (doencaInfo?.label || c.doenca);
+                  var doencaIcone = c.doenca === 'outras' ? '🔍' : (doencaInfo?.icone || '📋');
+                  
+                  return ce('div',{key:c.id,className:'ci'},
+                    // Ponto colorido com a cor da doença
+                    ce('span',{className:'cdot',style:{
+                      background:c.doenca === 'outras' ? 'var(--purple)' : (doencaInfo?doencaInfo.cor:col),
+                      boxShadow:'0 0 5px '+(c.doenca === 'outras' ? 'var(--purple)' : (doencaInfo?doencaInfo.cor:col))
+                    }}),
+                    ce('div',{className:'cinfo'},
+                      ce('div',{className:'cag',style:{display:'flex',alignItems:'center',gap:5}},
+                        ce('span',{style:{fontSize:'12px'}},doencaIcone),
+                        c.agente||'—'
+                      ),
+                      ce('div',{className:'cmt'},
+                        doencaLabel,
+                        ' · ',(c.gravidade||'').toUpperCase(),' · ',
+                        c.dataHora?c.dataHora.slice(0,10):'—',
+                        c.bairro?' · '+c.bairro:'')),
+                    ce('span',{className:'cbdg '+badgeClass(c.tipoCaso)},badgeLabel(c.tipoCaso))
+                  );
+                })
+            )
+          )
+        )
+      )
+    ),
+
+    // ── NAV ──
+    ce('nav',{className:'bnav'},
+      [{id:'mapa',l:'MAPA'},{id:'registro',l:'REGISTO'},{id:'stats',l:'STATS'},{id:'casos',l:'CASOS'}].map(function(tt){
+        var on=tab===tt.id;
+        var icon;
+        if(tt.id==='mapa')     icon=ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'1.8'},ce('path',{d:'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z'}),ce('circle',{cx:'12',cy:'10',r:'3'}));
+        else if(tt.id==='registro') icon=ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'1.8'},ce('path',{d:'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'}));
+        else if(tt.id==='stats') icon=ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'1.8'},ce('polyline',{points:'22,12 18,12 15,21 9,3 6,12 2,12'}));
+        else icon=ce('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:'1.8'},ce('path',{d:'M9 11l3 3L22 4'}),ce('path',{d:'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'}));
+        return ce('button',{key:tt.id,className:'nb'+(on?' on':''),onClick:function(){setTab(tt.id);}},
+          icon, ce('span',{className:'nl'},tt.l));
+      })
+    )
+  );
+}
+
+ReactDOM.render(ce(App), document.getElementById('root'));
+</script>
+</body>
+</html>
