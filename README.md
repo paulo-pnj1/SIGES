@@ -1,4 +1,4 @@
-# SIGES — Sistema Integrado de Gestão Epidemiológica
+# SIGE - Sistema Integrado de Gestão Epidemiológica
 ### Província do Uíge, Angola
 
 Sistema completo de monitorização e vigilância epidemiológica para a Província do Uíge, Angola.
